@@ -12,6 +12,7 @@ import {
   X,
   Volume2,
   Square,
+  Bot,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
@@ -24,6 +25,7 @@ export const NAV_ITEMS = [
   { id: 'quiz', label: 'Mini Quiz', shortLabel: 'Mini Quiz', icon: HelpCircle },
   { id: 'favorites', label: 'My Favorites', shortLabel: 'Favorites', icon: Heart },
   { id: 'progress', label: 'My Progress', shortLabel: 'Progress', icon: BarChart3 },
+  { id: 'avatar', label: 'AI Speaking Partner', shortLabel: 'AI Partner', icon: Bot },
 ];
 
 export default function Sidebar({ mobileOpen, onCloseMobile }) {

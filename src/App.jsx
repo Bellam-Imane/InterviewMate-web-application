@@ -11,6 +11,7 @@ import VocabularyPage from './pages/VocabularyPage';
 import QuizPage from './pages/QuizPage';
 import FavoritesPage from './pages/FavoritesPage';
 import ProgressPage from './pages/ProgressPage';
+import AvatarPage from './pages/AvatarPage';
 
 function AppShell() {
   const { activePage, navigateTo, speechState, stopSpeech } = useApp();
@@ -36,6 +37,8 @@ function AppShell() {
         return <FavoritesPage />;
       case 'progress':
         return <ProgressPage />;
+      case 'avatar':
+        return <AvatarPage />;
       default:
         return <DashboardPage />;
     }
