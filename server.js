@@ -2,9 +2,18 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import mongoose from "mongoose";
+import dns from "node:dns";
+import cookieParser from "cookie-parser";
+import authRoutes from "./routes/authRoutes.js";
 import { GoogleGenAI } from "@google/genai";
 
+import practiceRoutes from "./routes/practiceRoutes.js";
+import progressRoutes from "./routes/progressRoutes.js";
+
 dotenv.config();
+
+dns.setServers(["8.8.8.8", "8.8.4.4"]);
 
 // =====================================
 // CONFIGURATION
@@ -20,8 +29,32 @@ if (!apiKey) {
 const app = express();
 const PORT = 3001;
 
-app.use(cors());
+app.use(
+  cors({
+    origin: "http://localhost:5173",
+    credentials: true,
+  })
+);
+
 app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
+
+// =====================================
+// AUTHENTICATION ROUTES
+// =====================================
+
+app.use("/api/auth", authRoutes);
+
+// =====================================
+// PRACTICE SESSION ROUTES
+// =====================================
+
+app.use("/api/practice-sessions", practiceRoutes);
+app.use("/api/progress", progressRoutes);
+
+// =====================================
+// GEMINI CONFIGURATION
+// =====================================
 
 const ai = new GoogleGenAI({
   apiKey,
@@ -184,6 +217,83 @@ RULES:
       status >= 400 && status <= 599 ? status : 500
     ).json({
       error: error.message || "Gemini could not generate a response.",
+    });
+  }
+});
+
+// =====================================
+// GEMINI - SUGGEST ANSWER
+// =====================================
+
+app.post("/api/suggest-answer", async (req, res) => {
+  try {
+    const { question, level } = req.body;
+
+    if (
+      typeof question !== "string" ||
+      !question.trim()
+    ) {
+      return res.status(400).json({
+        error: "Interview question is required.",
+      });
+    }
+
+    if (question.length > 3000) {
+      return res.status(400).json({
+        error: "The question is too long.",
+      });
+    }
+
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: "gemini-3.5-flash-lite",
+        contents: `
+You are InterviewMate, a professional and friendly English interview coach.
+
+Generate a sample answer for this interview question:
+
+QUESTION:
+${question.trim()}
+
+LEARNER'S ENGLISH LEVEL:
+${typeof level === "string" && level.trim() ? level.trim() : "B1"}
+
+INSTRUCTIONS:
+- Write a natural and professional interview answer.
+- Adapt vocabulary and grammar to the learner's level.
+- Keep the answer between 80 and 120 words.
+- Use clear and easy-to-understand English.
+- Make the answer realistic and relevant to the question.
+- Do not invent personal information about the learner.
+- Use placeholders like [your experience] when personal details are needed.
+- Return only the suggested answer.
+- Do not add explanations or introductions.
+        `,
+      })
+    );
+
+    const suggestedAnswer = response.text?.trim();
+
+    if (!suggestedAnswer) {
+      throw new Error("Gemini returned an empty suggestion.");
+    }
+
+    return res.json({
+      success: true,
+      suggestedAnswer,
+    });
+
+  } catch (error) {
+    console.error("\n========== GEMINI SUGGESTION ERROR ==========");
+    console.error(error);
+    console.error("============================================\n");
+
+    const status = getErrorStatus(error);
+
+    return res.status(
+      status >= 400 && status <= 599 ? status : 500
+    ).json({
+      error: error.message || "Gemini could not suggest an answer.",
     });
   }
 });
@@ -398,17 +508,39 @@ app.post("/api/speech", async (req, res) => {
 });
 
 // =====================================
-// START SERVER
+// MONGODB CONNECTION + START SERVER
 // =====================================
 
-app.listen(PORT, () => {
-  console.log("------------------------------------");
-  console.log("InterviewMate backend is running!");
-  console.log(`Server: http://localhost:${PORT}`);
-  console.log("Chat API: http://localhost:3001/api/chat");
-  console.log("Analysis API: http://localhost:3001/api/analyze-answer");
-  console.log("Speech API: http://localhost:3001/api/speech");
-  console.log("Chat model: gemini-3.5-flash-lite");
-  console.log("TTS model: gemini-3.8-flash-tts");
-  console.log("------------------------------------");
-});
+async function startServer() {
+  try {
+    const mongoUri = process.env.MONGODB_URI?.trim();
+
+    if (!mongoUri) {
+      throw new Error("MONGODB_URI is missing from .env");
+    }
+
+    await mongoose.connect(mongoUri);
+
+    console.log("MongoDB connected successfully!");
+
+    app.listen(PORT, () => {
+      console.log("------------------------------------");
+      console.log("InterviewMate backend is running!");
+      console.log(`Server: http://localhost:${PORT}`);
+      console.log("MongoDB: Connected");
+      console.log("Chat API: /api/chat");
+      console.log("Suggest Answer API: /api/suggest-answer");
+      console.log("Analysis API: /api/analyze-answer");
+      console.log("Speech API: /api/speech");
+      console.log("Practice Sessions API: /api/practice-sessions");
+      console.log("Progress API: /api/progress");
+      console.log("------------------------------------");
+    });
+
+  } catch (error) {
+    console.error("Server startup error:", error.message);
+    process.exit(1);
+  }
+}
+
+startServer();

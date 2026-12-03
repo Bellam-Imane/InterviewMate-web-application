@@ -13,7 +13,6 @@ import {
   AlertCircle,
   BookOpen,
   Target,
-  TrendingUp,
   Check,
 } from 'lucide-react';
 
@@ -39,12 +38,21 @@ export default function PracticePage() {
   } = useApp();
 
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [sessionSavedBanner, setSessionSavedBanner] = useState(false);
 
   const [answerText, setAnswerText] = useState('');
+  const [suggestedAnswer, setSuggestedAnswer] = useState('');
+
   const [analysis, setAnalysis] = useState(null);
+
+  const [isSuggesting, setIsSuggesting] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [suggestionError, setSuggestionError] = useState('');
   const [analysisError, setAnalysisError] = useState('');
+  const [saveError, setSaveError] = useState('');
+
+  const [sessionSavedBanner, setSessionSavedBanner] = useState(false);
 
   const pool = useMemo(() => {
     if (categoryFilter === 'all') return INTERVIEW_QUESTIONS;
@@ -59,6 +67,7 @@ export default function PracticePage() {
     return found || pool[0];
   }, [pool, selectedQuestionId]);
 
+  // Reset question-specific states when the question changes
   useEffect(() => {
     if (!currentQuestion) return;
 
@@ -66,9 +75,17 @@ export default function PracticePage() {
       appState.practiceDrafts[currentQuestion.id] || ''
     );
 
+    setSuggestedAnswer('');
     setAnalysis(null);
+
+    setSuggestionError('');
     setAnalysisError('');
+    setSaveError('');
+
+    setIsSuggesting(false);
     setIsAnalyzing(false);
+    setIsSaving(false);
+
     setSessionSavedBanner(false);
   }, [currentQuestion?.id]);
 
@@ -79,8 +96,11 @@ export default function PracticePage() {
       savePracticeDraft(currentQuestion.id, value);
     }
 
+    // A previous analysis is no longer valid after editing the answer
     setAnalysis(null);
     setAnalysisError('');
+    setSaveError('');
+    setSessionSavedBanner(false);
   };
 
   const handleNextQuestion = () => {
@@ -107,12 +127,56 @@ export default function PracticePage() {
     setSelectedQuestionId(random.id);
   };
 
-  // Save completed practice session
-  const handleCompleteSession = () => {
-    if (!currentQuestion || !answerText.trim()) return;
+  // =====================================
+  // GEMINI: SUGGEST AN ANSWER
+  // =====================================
 
-    recordPracticeSession(currentQuestion.id, answerText);
-    setSessionSavedBanner(true);
+  const handleSuggestAnswer = async () => {
+    if (!currentQuestion || isSuggesting) return;
+
+    setIsSuggesting(true);
+    setSuggestionError('');
+    setSuggestedAnswer('');
+    setSaveError('');
+    setSessionSavedBanner(false);
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/suggest-answer`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            question: currentQuestion.question,
+            level: 'B1',
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || 'Gemini could not suggest an answer.'
+        );
+      }
+
+      if (!data.suggestedAnswer) {
+        throw new Error('Gemini returned an empty suggestion.');
+      }
+
+      setSuggestedAnswer(data.suggestedAnswer);
+    } catch (error) {
+      console.error('Gemini suggestion error:', error);
+
+      setSuggestionError(
+        error.message || 'Something went wrong. Please try again.'
+      );
+    } finally {
+      setIsSuggesting(false);
+    }
   };
 
   // =====================================
@@ -127,6 +191,8 @@ export default function PracticePage() {
     setIsAnalyzing(true);
     setAnalysis(null);
     setAnalysisError('');
+    setSaveError('');
+    setSessionSavedBanner(false);
 
     try {
       const response = await fetch(
@@ -139,7 +205,10 @@ export default function PracticePage() {
           body: JSON.stringify({
             question: currentQuestion.question,
             answer: answerText.trim(),
-            sampleAnswer: currentQuestion.sampleAnswer || '',
+            sampleAnswer:
+              suggestedAnswer ||
+              currentQuestion.sampleAnswer ||
+              '',
           }),
         }
       );
@@ -157,16 +226,90 @@ export default function PracticePage() {
       }
 
       setAnalysis(data.analysis);
-
     } catch (error) {
       console.error('Gemini analysis error:', error);
 
       setAnalysisError(
         error.message || 'Something went wrong. Please try again.'
       );
-
     } finally {
       setIsAnalyzing(false);
+    }
+  };
+
+  // =====================================
+  // SAVE COMPLETED SESSION TO MONGODB
+  // =====================================
+
+  const handleCompleteSession = async () => {
+    if (
+      !currentQuestion ||
+      !answerText.trim() ||
+      isSaving
+    ) {
+      return;
+    }
+
+    setIsSaving(true);
+    setSaveError('');
+    setSessionSavedBanner(false);
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/practice-sessions`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            question: currentQuestion.question,
+            userAnswer: answerText.trim(),
+
+            suggestedAnswer: suggestedAnswer || '',
+
+            improvedAnswer: analysis?.improvedAnswer || '',
+
+            grammarCorrections:
+              analysis?.grammarCorrections || [],
+
+            vocabularyFeedback:
+              analysis?.vocabularyFeedback || '',
+
+            strengths: analysis?.strengths || [],
+
+            improvements: analysis?.improvements || [],
+
+            estimatedLevel:
+              analysis?.estimatedLevel || 'Not evaluated',
+
+            overallFeedback:
+              analysis?.overallFeedback || '',
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || 'Could not save your practice session.'
+        );
+      }
+
+      // Update local app progress only after MongoDB confirms saving
+      recordPracticeSession(currentQuestion.id, answerText.trim());
+
+      setSessionSavedBanner(true);
+    } catch (error) {
+      console.error('Save practice session error:', error);
+
+      setSaveError(
+        error.message || 'Could not save your session. Please try again.'
+      );
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -312,6 +455,62 @@ export default function PracticePage() {
             />
           </div>
 
+          {/* GEMINI SUGGESTION */}
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={handleSuggestAnswer}
+              disabled={isSuggesting}
+              className={`w-full flex items-center justify-center gap-2.5 px-5 py-4 rounded-xl text-sm font-bold transition-all ${
+                !isSuggesting
+                  ? 'bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100'
+                  : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+              }`}
+            >
+              {isSuggesting ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  Gemini is preparing a sample answer...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-5 h-5" />
+                  {suggestedAnswer ? 'Generate Another Suggestion' : 'Suggest an Answer'}
+                </>
+              )}
+            </button>
+
+            <p className="text-xs text-center text-slate-400">
+              Get a sample answer from Gemini before writing your own response.
+            </p>
+
+            {suggestionError && (
+              <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 flex items-start gap-2.5 text-sm text-red-700">
+                <AlertCircle className="w-5 h-5 shrink-0" />
+                {suggestionError}
+              </div>
+            )}
+
+            {suggestedAnswer && (
+              <div className="rounded-2xl bg-violet-50/70 border border-violet-200 p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-violet-600" />
+                  <h3 className="font-bold text-violet-900">
+                    Gemini's Sample Answer
+                  </h3>
+                </div>
+
+                <p className="text-sm text-[#172554] leading-relaxed whitespace-pre-line">
+                  {suggestedAnswer}
+                </p>
+
+                <p className="text-xs text-violet-700">
+                  Use this answer as inspiration. Try to write your own answer with your real experiences.
+                </p>
+              </div>
+            )}
+          </div>
+
           {/* ANSWER INPUT */}
           <div className="space-y-3">
 
@@ -345,15 +544,24 @@ export default function PracticePage() {
               <button
                 type="button"
                 onClick={handleCompleteSession}
-                disabled={!answerText.trim()}
+                disabled={!answerText.trim() || isSaving}
                 className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold ${
-                  answerText.trim()
+                  answerText.trim() && !isSaving
                     ? 'bg-gradient-to-r from-[#2563EB] to-[#8B5CF6] text-white hover:opacity-95'
                     : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                 }`}
               >
-                <Save className="w-4 h-4" />
-                Complete Practice Session
+                {isSaving ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Saving Session...
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    Complete Practice Session
+                  </>
+                )}
               </button>
 
               {answerText && (
@@ -368,18 +576,25 @@ export default function PracticePage() {
               )}
             </div>
 
+            {saveError && (
+              <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 flex items-start gap-2.5 text-sm text-red-700">
+                <AlertCircle className="w-5 h-5 shrink-0" />
+                {saveError}
+              </div>
+            )}
+
             {sessionSavedBanner && (
               <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex items-center gap-2.5 text-sm text-emerald-800">
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                 <span>
-                  Practice session recorded! Total completed sessions:{' '}
+                  Practice session saved successfully! Total completed sessions:{' '}
                   <strong>{appState.completedPracticeSessions}</strong>.
                 </span>
               </div>
             )}
           </div>
 
-          {/* GEMINI BUTTON */}
+          {/* GEMINI ANALYSIS BUTTON */}
           <div className="space-y-2">
             <button
               type="button"
@@ -409,7 +624,7 @@ export default function PracticePage() {
             </p>
           </div>
 
-          {/* ERROR */}
+          {/* ANALYSIS ERROR */}
           {analysisError && (
             <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 flex items-start gap-2.5 text-sm text-red-700">
               <AlertCircle className="w-5 h-5 shrink-0" />
@@ -417,10 +632,7 @@ export default function PracticePage() {
             </div>
           )}
 
-          {/* ================================= */}
           {/* GEMINI RESULTS */}
-          {/* ================================= */}
-
           {analysis && (
             <div className="space-y-5 animate-fade-in-up">
 
