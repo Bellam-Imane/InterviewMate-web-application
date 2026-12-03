@@ -71,7 +71,10 @@ app.use(async (req, res, next) => {
     await connectToMongoDB();
     next();
   } catch (error) {
-    console.error("MongoDB connection error:", error.message);
+    console.error("MongoDB connection error details:", error);
+    console.error("MongoDB error name:", error.name);
+    console.error("MongoDB error code:", error.code);
+    console.error("MongoDB error cause:", error.cause);
     res.status(503).json({
       error: "Database connection unavailable.",
     });
