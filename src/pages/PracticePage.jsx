@@ -25,7 +25,7 @@ import {
 import SentenceTranslator from '../components/SentenceTranslator';
 import TranslatableText from '../components/TranslatableText';
 
-const API_URL = 'http://localhost:3001';
+const API_URL = '';
 
 export default function PracticePage() {
   const {

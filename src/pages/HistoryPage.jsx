@@ -16,7 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 
-const API_URL = 'http://localhost:3001';
+const API_URL = '';
 
 function formatDate(date) {
   if (!date) return 'Date unavailable';

@@ -22,8 +22,7 @@ dns.setServers(["8.8.8.8", "8.8.4.4"]);
 const apiKey = process.env.GEMINI_API_KEY?.trim();
 
 if (!apiKey) {
-  console.error("ERROR: GEMINI_API_KEY is missing from .env");
-  process.exit(1);
+  throw new Error("GEMINI_API_KEY is missing from environment variables.");
 }
 
 const app = express();
@@ -38,6 +37,44 @@ app.use(
 
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
+
+// =====================================
+// MONGODB CONNECTION
+// =====================================
+
+const mongoUri = process.env.MONGODB_URI?.trim();
+let mongoConnectionPromise;
+
+async function connectToMongoDB() {
+  if (!mongoUri) {
+    throw new Error("MONGODB_URI is missing.");
+  }
+
+  if (mongoose.connection.readyState === 1) {
+    return;
+  }
+
+  if (!mongoConnectionPromise) {
+    mongoConnectionPromise = mongoose.connect(mongoUri).catch((error) => {
+      mongoConnectionPromise = null;
+      throw error;
+    });
+  }
+
+  return mongoConnectionPromise;
+}
+
+app.use(async (req, res, next) => {
+  try {
+    await connectToMongoDB();
+    next();
+  } catch (error) {
+    console.error("MongoDB connection error:", error.message);
+    res.status(503).json({
+      error: "Database connection unavailable.",
+    });
+  }
+});
 
 // =====================================
 // AUTHENTICATION ROUTES
@@ -508,39 +545,27 @@ app.post("/api/speech", async (req, res) => {
 });
 
 // =====================================
-// MONGODB CONNECTION + START SERVER
+// SERVER STARTUP
 // =====================================
 
-async function startServer() {
-  try {
-    const mongoUri = process.env.MONGODB_URI?.trim();
+// Local development only
+if (process.env.NODE_ENV !== "production") {
+  connectToMongoDB()
+    .then(() => {
+      console.log("MongoDB connected successfully!");
 
-    if (!mongoUri) {
-      throw new Error("MONGODB_URI is missing from .env");
-    }
-
-    await mongoose.connect(mongoUri);
-
-    console.log("MongoDB connected successfully!");
-
-    app.listen(PORT, () => {
-      console.log("------------------------------------");
-      console.log("InterviewMate backend is running!");
-      console.log(`Server: http://localhost:${PORT}`);
-      console.log("MongoDB: Connected");
-      console.log("Chat API: /api/chat");
-      console.log("Suggest Answer API: /api/suggest-answer");
-      console.log("Analysis API: /api/analyze-answer");
-      console.log("Speech API: /api/speech");
-      console.log("Practice Sessions API: /api/practice-sessions");
-      console.log("Progress API: /api/progress");
-      console.log("------------------------------------");
+      app.listen(PORT, () => {
+        console.log("------------------------------------");
+        console.log("InterviewMate backend is running!");
+        console.log(`Server: http://localhost:${PORT}`);
+        console.log("MongoDB: Connected");
+        console.log("------------------------------------");
+      });
+    })
+    .catch((error) => {
+      console.error("Server startup error:", error.message);
     });
-
-  } catch (error) {
-    console.error("Server startup error:", error.message);
-    process.exit(1);
-  }
 }
 
-startServer();
+// Export Express app for Vercel
+export default app;

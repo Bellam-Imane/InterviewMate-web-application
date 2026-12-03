@@ -4,7 +4,7 @@ import { TalkingAvatarView } from "@interviewflowai/talking-avatar/react";
 import { AVATARS } from "@interviewflowai/talking-avatar";
 import { Volume2, Square, Mic } from "lucide-react";
 
-const API_URL = "http://localhost:3001";
+const API_URL = '';
 
 export default function AvatarPage() {
   const avatarRef = useRef(null);

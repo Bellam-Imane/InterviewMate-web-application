@@ -23,7 +23,7 @@ import {
 
 const AppContext = createContext(null);
 
-const API_URL = 'http://localhost:3001';
+const API_URL = '';
 
 async function authRequest(endpoint, body) {
   const response = await fetch(`${API_URL}/api/auth/${endpoint}`, {
